@@ -61,7 +61,9 @@ yes
 %     http://lqchen.github.io/APLAS08_fppol.pdf
 
 :- use_package(library(clpq)).
-:- use_module(library(terms_vars), [term_variables/2]).
+:- use_module(library(terms_vars), [term_variables/2, varset/2]).
+:- use_module(library(sets), [merge/3]).
+:- use_module(library(sort),[sort/2]).
 
 :- doc(hide, dump_constraints/3).
 
@@ -202,6 +204,88 @@ filter_entailed([C|Cs],[OrigC|OrigCs],[OrigC|Cs2]) :-
 filter_entailed([_|Cs],[_|OrigCs],Cs2) :-
     filter_entailed(Cs,OrigCs,Cs2).
 
+
+%%% Widen 2. Used for ppl and elina:
+%%%
+%%% widen(P, Q) = {Q if P = bot
+%%%               {CP U CQ ow.
+%%%
+%%%  CP = {c in P s.t. Q entails c}  () filter_entailed/3 generates this set
+%%%
+%%%  CQ = {c in Q s.t. exits c' in P, P entails c and (P\c') U {c} entails c'}
+%%% 
+%% widen(X, Y, Z) :-
+%%     to_clpq(X, Cxs),
+%%     to_clpq(Y, Cys),
+%%     widen_(Cxs, Cys, Czs),
+%%     from_clpq(Czs, Z).
+
+%% widen_(_,[],[]) :- !.
+%% widen_([],_,[]) :- !.
+%% widen_(Cxs,Cys,Czs) :-
+%%     % TODO: copy_term/2 is not needed (we could assert positions, undo, and filter)
+%%     copy_term((Cxs,Cys),(CopyCxs,CopyCys)),
+%%     clpq_meta(CopyCys).
+
+%%% Different widening (experimental)
+:- export(widen2/3).
+:- export(widen3/4).
+
+widen3(X, Y, Z1,Z2) :-
+    widen2(X, Y, Z1),
+    sort(X, X_s), sort(Y,Y_s),
+    simplify(X_s, X_simp), 
+    simplify(Y_s, Y_simp),
+    widen2(X_simp, Y_simp, Z2).
+    
+widen2(X, Y, Z) :-
+    to_clpq(X, Cxs),
+    to_clpq(Y, Cys),
+    get_CP(Cxs, Cys, Cps),
+    get_CQ(Cxs, Cys, Cqs),
+    merge(Cps, Cqs, Czs),
+    from_clpq(Czs, Z).
+
+get_CP(Cxs, Cys, Cps) :-
+    copy_term((Cxs,Cys),(CopyCxs,CopyCys)),
+    clpq_meta(CopyCys),
+    filter_entailed(CopyCxs, Cxs, Cps).
+
+get_CQ(Cxs, Cys, Cqs) :-
+    get_CP(Cys, Cxs, Ccs), %% it returns the c in Q s.t. P entails c
+    filter_Ccs(Cxs, Cxs, Ccs, Cqs). %% it returns the c in Ccs s.t exists c' in P s.t. (P\c')U{c} entails c'
+
+filter_Ccs(_, _, [], []).
+filter_Ccs([], _, _, []).
+filter_Ccs([C|Cxs], Cx, Ccs, Cqs) :-
+    filter_Ccs_(C, Ccs, Cx, Cq_temp1),
+    filter_Ccs(Cxs, Cx, Ccs, Cq_temp2),
+    merge(Cq_temp1, Cq_temp2, Cqs).
+
+filter_Ccs_(_, [], _, []).
+filter_Ccs_(C, [Cc|Ccs], Cx, Cq) :-
+    change_const(Cx, C, Cc, Cx_change),
+    entailment_check(Cx_change, C), !,
+    filter_Ccs_(C, Ccs, Cx, Cq_temp),
+    Cq = [C|Cq_temp].
+filter_Ccs_(C, [_Cc|Ccs], Cx, Cq) :-
+    !,
+    filter_Ccs_(C, Ccs, Cx, Cq).
+
+
+entailment_check(Cs, C) :-
+    copy_term((Cs, C), (CopyCs, CopyC)),
+    clpq_meta(CopyCs),
+    clpq_entailed(CopyC).
+
+%%% just replaces C1 with C2. So generates the set {P\C1} U {C2}
+change_const([], _, _, []). 
+change_const([C|Cxs], C1, C2, Cs) :-
+    C == C1, !,
+    Cs = [C2|Cxs].
+change_const([C|Cxs], C1, C2, Cs) :-
+    change_const(Cxs, C1, C2, Cs_temp),
+    Cs = [C|Cs_temp].
 % ---------------------------------------------------------------------------
 
 % NOTE: Be aware that the dimension of the polyhedron is dynamically
@@ -271,7 +355,21 @@ to_clpq_(A=<B, A.=<.B).
 
 % TODO: missing simplification predicate
 % This works as a simplification: (for closed polyhedra!)
-%   simplify(A,B) :- convhull_(A,A,B).
+% WARNING: Using CLPQ with CLPR can cause some errors. 
+:- export(simplify/2).
+:- use_module(library(lists), [reverse/2]).
+
+simplify(A,B) :-
+    reverse(A, A_),
+    convhull(A_,A_,B0),!,
+    B=B0. 
+simplify(_,[]). % convhull fails if empty
+
+%% simplify(A, B) :-
+%%     varset(A, Vs),
+%%     project(Vs, A, B0), !,
+%%     B = B0.
+%% simplify(_,[]).
 % Project works but it seems to keep some unsimplified (lazy?)
 %   project([A,B,C,D],[A.>=.1+B,A.>=.2+B,A.>=.3+B,D.>=.C],P). % simpl
 %   project([A,B,C,D],[D.>=.C,A.>=.1+B,A.>=.2+B,A.>=.3+B],P). % no simpl (but detects inconsistencies!)

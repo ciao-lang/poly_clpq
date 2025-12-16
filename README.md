@@ -15,4 +15,5 @@ This implementation is guaranteed to work for closed polyhedra
 
 See the `poly_clpq.pl` module documentation for usage.
 
-
+BUGS:
+ - due to a limitation of `clp{q,r}` in Ciao, `clpq` cannot be loaded together with `clpr` (https://gitlab.software.imdea.org/ciao-lang/ciao-devel/-/issues/595)
