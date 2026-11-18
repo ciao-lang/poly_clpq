@@ -326,6 +326,28 @@ is_universe(X) :-
     % \+ \+ clpq_entailed(Cxs).
 
 % ---------------------------------------------------------------------------
+
+:- export(supports/3).
+:- pred supports(+X, +Es, -Ss) :: polyhedron * list(term) * list(term)
+   # "@var{Ss} are the suprema of the linear expressions @var{Es} over
+      @var{X} (the support function of @var{X} in the directions
+      @var{Es}): a number (integer or @tt{rat(N,D)}), or @tt{inf} if
+      @var{X} is unbounded in that direction. Fails if @var{X} is
+      empty.".
+
+supports(X, Es, Ss) :-
+    to_clpq(X, Cxs),
+    copy_term(Cxs-Es, CopyCxs-CopyEs),
+    clpq_meta(CopyCxs), !,
+    sups_(CopyEs, Ss).
+
+sups_([], []).
+sups_([E|Es], [S|Ss]) :-
+    clpq_meta([Z .=. E]),
+    ( sup(Z, S0) -> S = S0 ; S = inf ), % (sup/2 fails if unbounded)
+    sups_(Es, Ss).
+
+% ---------------------------------------------------------------------------
 % Transform between constrains and CLP(Q) constraints
 
 from_clpq([], []).
